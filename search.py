@@ -10,6 +10,7 @@ import csv
 import cv2
 import logging
 import os
+import shutil
 from pathlib import Path
 
 from database import FaceDatabase
@@ -130,7 +131,7 @@ def create_annotated_images(results, person_name, output_dir):
 
 
 def export_person_to_folder(results, person_name, output_dir):
-    """Create symlinks to original images in a person-named folder.
+    """Copy original images into a person-named folder.
 
     Args:
         results: Face records with filepath/filename from search_person()
@@ -143,7 +144,7 @@ def export_person_to_folder(results, person_name, output_dir):
 
     # Get unique images (a person may have multiple faces in one image)
     seen = set()
-    linked = 0
+    copied = 0
     for r in results:
         filepath = r['filepath']
         if filepath in seen:
@@ -157,20 +158,20 @@ def export_person_to_folder(results, person_name, output_dir):
 
         # Prefix with parent folder name to avoid collisions across date folders
         parent_name = src.parent.name
-        link_name = f"{parent_name}_{src.name}"
-        link_path = person_dir / link_name
+        dest_name = f"{parent_name}_{src.name}"
+        dest_path = person_dir / dest_name
 
-        if link_path.exists() or link_path.is_symlink():
+        if dest_path.exists():
             continue
 
-        os.symlink(src.resolve(), link_path)
-        linked += 1
+        shutil.copy2(src, dest_path)
+        copied += 1
 
-    return linked
+    return copied
 
 
 def export_all_to_folders(db, output_dir):
-    """Export all tagged people to person-named folders with symlinks."""
+    """Export all tagged people to person-named folders with copied images."""
     cursor = db.conn.cursor()
     cursor.execute("""
         SELECT p.person_id, p.name, p.total_appearances
@@ -189,18 +190,18 @@ def export_all_to_folders(db, output_dir):
     print(f"\nExporting {len(people)} people to {output_dir}/")
     print("-" * 50)
 
-    total_linked = 0
+    total_copied = 0
     for person in people:
         _, results = search_person(db, person['name'])
         if not results:
             continue
         linked = export_person_to_folder(results, person['name'], output_dir)
-        total_linked += linked
+        total_copied += linked
         unique_images = len(set(r['filepath'] for r in results))
-        print(f"  {person['name']:<30} {unique_images} images ({linked} new links)")
+        print(f"  {person['name']:<30} {unique_images} images ({linked} new copies)")
 
     print("-" * 50)
-    print(f"Total: {total_linked} symlinks created in {output_dir}/")
+    print(f"Total: {total_copied} images copied to {output_dir}/")
 
 
 def main():
@@ -222,7 +223,7 @@ def main():
     parser.add_argument('--list-people', action='store_true',
                         help='List all tagged people (ignores --name)')
     parser.add_argument('--export-folders', action='store_true',
-                        help='Export original images as symlinks into person-named folders')
+                        help='Copy original images into person-named folders')
     parser.add_argument('--export-all', action='store_true',
                         help='Export all tagged people to folders (ignores --name)')
     parser.add_argument('--export-dir', default='exported_people',
@@ -292,7 +293,7 @@ def main():
     if args.export_folders:
         print(f"\nExporting to folder: {args.export_dir}/{args.name.replace(' ', '_')}/")
         linked = export_person_to_folder(results, args.name, args.export_dir)
-        print(f"  Created {linked} symlinks")
+        print(f"  Copied {linked} images")
 
     # Annotated images
     if args.annotate:
