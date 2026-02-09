@@ -18,6 +18,7 @@ app = Flask(__name__)
 # Configured at startup
 DB_PATH = 'faces.db'
 SAMPLES_PER_CLUSTER = 5
+EXPORT_DIR = 'exported_people'
 
 
 def get_db():
@@ -208,14 +209,18 @@ def stats():
 
     cursor = db.conn.cursor()
     cursor.execute("""
-        SELECT p.name, p.total_appearances
+        SELECT p.person_id, p.name, p.total_appearances
         FROM people p
         ORDER BY p.total_appearances DESC
     """)
     people = cursor.fetchall()
 
+    # Check if export directory exists
+    export_exists = os.path.isdir(EXPORT_DIR)
+
     db.close()
-    return render_template('stats.html', stats=s, people=people)
+    return render_template('stats.html', stats=s, people=people,
+                           export_exists=export_exists, export_dir=EXPORT_DIR)
 
 
 @app.route('/search', methods=['GET'])
@@ -242,8 +247,76 @@ def search():
     return render_template('search.html', query=query, results=results)
 
 
+@app.route('/person/<int:person_id>')
+def person_detail(person_id):
+    """Show all images for a tagged person."""
+    db = get_db()
+    cursor = db.conn.cursor()
+
+    # Get person info
+    cursor.execute("SELECT person_id, name, total_appearances FROM people WHERE person_id = ?",
+                   (person_id,))
+    person = cursor.fetchone()
+    if person is None:
+        db.close()
+        return "Person not found", 404
+
+    # Get all faces for this person with image info
+    cursor.execute("""
+        SELECT f.face_id, f.detection_confidence, f.face_crop_path,
+               i.image_id, i.filename, i.filepath
+        FROM faces f
+        JOIN images i ON f.image_id = i.image_id
+        WHERE f.person_id = ?
+        ORDER BY i.filename
+    """, (person_id,))
+    faces = cursor.fetchall()
+
+    # Group by unique images
+    images = {}
+    for face in faces:
+        img_id = face['image_id']
+        if img_id not in images:
+            images[img_id] = {
+                'image_id': img_id,
+                'filename': face['filename'],
+                'filepath': face['filepath'],
+                'faces': []
+            }
+        images[img_id]['faces'].append(face)
+
+    db.close()
+    return render_template('person.html', person=person,
+                           images=list(images.values()),
+                           total_images=len(images))
+
+
+@app.route('/original_image/<int:image_id>')
+def original_image(image_id):
+    """Serve an original full-size image."""
+    db = get_db()
+    cursor = db.conn.cursor()
+    cursor.execute("SELECT filepath FROM images WHERE image_id = ?", (image_id,))
+    row = cursor.fetchone()
+    db.close()
+
+    if row and row['filepath'] and os.path.exists(row['filepath']):
+        return send_file(row['filepath'], mimetype='image/jpeg')
+    return "Not found", 404
+
+
+@app.route('/export_all', methods=['POST'])
+def export_all():
+    """Trigger export of all tagged people to folders."""
+    from search import export_all_to_folders
+    db = get_db()
+    export_all_to_folders(db, EXPORT_DIR)
+    db.close()
+    return redirect(url_for('stats'))
+
+
 def main():
-    global DB_PATH, SAMPLES_PER_CLUSTER
+    global DB_PATH, SAMPLES_PER_CLUSTER, EXPORT_DIR
 
     parser = argparse.ArgumentParser(
         description='Face Tagging Web UI'
@@ -256,10 +329,13 @@ def main():
                         help='Host address (default: 127.0.0.1)')
     parser.add_argument('--samples-per-cluster', type=int, default=5,
                         help='Number of sample faces to show (default: 5)')
+    parser.add_argument('--export-dir', default='exported_people',
+                        help='Export directory for person folders (default: exported_people/)')
     args = parser.parse_args()
 
     DB_PATH = args.db
     SAMPLES_PER_CLUSTER = args.samples_per_cluster
+    EXPORT_DIR = args.export_dir
 
     logging.basicConfig(
         level=logging.INFO,

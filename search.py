@@ -129,6 +129,80 @@ def create_annotated_images(results, person_name, output_dir):
     print(f"  Saved {saved} annotated images to {output_dir}/")
 
 
+def export_person_to_folder(results, person_name, output_dir):
+    """Create symlinks to original images in a person-named folder.
+
+    Args:
+        results: Face records with filepath/filename from search_person()
+        person_name: Name of the person
+        output_dir: Base export directory
+    """
+    safe_name = person_name.replace(' ', '_')
+    person_dir = Path(output_dir) / safe_name
+    person_dir.mkdir(parents=True, exist_ok=True)
+
+    # Get unique images (a person may have multiple faces in one image)
+    seen = set()
+    linked = 0
+    for r in results:
+        filepath = r['filepath']
+        if filepath in seen:
+            continue
+        seen.add(filepath)
+
+        src = Path(filepath)
+        if not src.exists():
+            logger.warning("Source image not found: %s", filepath)
+            continue
+
+        # Prefix with parent folder name to avoid collisions across date folders
+        parent_name = src.parent.name
+        link_name = f"{parent_name}_{src.name}"
+        link_path = person_dir / link_name
+
+        if link_path.exists() or link_path.is_symlink():
+            continue
+
+        os.symlink(src.resolve(), link_path)
+        linked += 1
+
+    return linked
+
+
+def export_all_to_folders(db, output_dir):
+    """Export all tagged people to person-named folders with symlinks."""
+    cursor = db.conn.cursor()
+    cursor.execute("""
+        SELECT p.person_id, p.name, p.total_appearances
+        FROM people p
+        ORDER BY p.total_appearances DESC
+    """)
+    people = cursor.fetchall()
+
+    if not people:
+        print("No tagged people found.")
+        return
+
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    print(f"\nExporting {len(people)} people to {output_dir}/")
+    print("-" * 50)
+
+    total_linked = 0
+    for person in people:
+        _, results = search_person(db, person['name'])
+        if not results:
+            continue
+        linked = export_person_to_folder(results, person['name'], output_dir)
+        total_linked += linked
+        unique_images = len(set(r['filepath'] for r in results))
+        print(f"  {person['name']:<30} {unique_images} images ({linked} new links)")
+
+    print("-" * 50)
+    print(f"Total: {total_linked} symlinks created in {output_dir}/")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Face Search - Find all images containing a specific person'
@@ -147,6 +221,12 @@ def main():
                         help='Show detailed statistics')
     parser.add_argument('--list-people', action='store_true',
                         help='List all tagged people (ignores --name)')
+    parser.add_argument('--export-folders', action='store_true',
+                        help='Export original images as symlinks into person-named folders')
+    parser.add_argument('--export-all', action='store_true',
+                        help='Export all tagged people to folders (ignores --name)')
+    parser.add_argument('--export-dir', default='exported_people',
+                        help='Base directory for exported folders (default: exported_people/)')
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -165,8 +245,13 @@ def main():
         db.close()
         return
 
+    if args.export_all:
+        export_all_to_folders(db, args.export_dir)
+        db.close()
+        return
+
     if not args.name:
-        print("Please specify --name or --list-people")
+        print("Please specify --name, --list-people, or --export-all")
         db.close()
         return
 
@@ -202,6 +287,12 @@ def main():
     # Export CSV
     print(f"\nSaving results to: {args.output_csv}")
     export_csv(results, args.name, args.output_csv)
+
+    # Export to folder
+    if args.export_folders:
+        print(f"\nExporting to folder: {args.export_dir}/{args.name.replace(' ', '_')}/")
+        linked = export_person_to_folder(results, args.name, args.export_dir)
+        print(f"  Created {linked} symlinks")
 
     # Annotated images
     if args.annotate:
