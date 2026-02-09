@@ -75,7 +75,10 @@
         {% for person in people %}
         <tr>
             <td>{{ loop.index }}</td>
-            <td><a href="/person/{{ person.person_id }}">{{ person.name }}</a></td>
+            <td>
+                <a href="/person/{{ person.person_id }}">{{ person.name }}</a>
+                <a href="/person/{{ person.person_id }}" style="margin-left: 8px; font-size: 12px; color: #999;" title="Rename">&#9998;</a>
+            </td>
             <td>{{ person.total_appearances }}</td>
         </tr>
         {% endfor %}

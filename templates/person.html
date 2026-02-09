@@ -31,6 +31,11 @@
 
     <div class="summary">
         <strong>{{ total_images }}</strong> unique images | <strong>{{ person.total_appearances }}</strong> face detections
+        <form method="POST" action="/rename_person" style="display: inline; margin-left: 20px;">
+            <input type="hidden" name="person_id" value="{{ person.person_id }}">
+            <input type="text" name="new_name" value="{{ person.name }}" style="padding: 4px 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; width: 200px;">
+            <button type="submit" style="padding: 4px 12px; font-size: 14px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer;">Rename</button>
+        </form>
     </div>
 
     <div class="image-grid">

@@ -113,8 +113,11 @@ def run_clustering(args):
         print("Clearing existing clusters...")
         cursor = db.conn.cursor()
         cursor.execute("DELETE FROM cluster_faces")
+        cursor.execute("UPDATE people SET cluster_id = NULL")
         cursor.execute("DELETE FROM clusters")
+        # Preserve people table — auto_tag will re-link faces to people
         cursor.execute("UPDATE faces SET person_id = NULL")
+        cursor.execute("UPDATE people SET total_appearances = 0")
         db.conn.commit()
 
     # Load embeddings

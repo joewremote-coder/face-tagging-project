@@ -305,6 +305,38 @@ def original_image(image_id):
     return "Not found", 404
 
 
+@app.route('/rename_person', methods=['POST'])
+def rename_person():
+    """Rename a person."""
+    person_id = request.form.get('person_id', type=int)
+    new_name = request.form.get('new_name', '').strip()
+
+    if not person_id or not new_name:
+        return redirect(url_for('stats'))
+
+    db = get_db()
+    cursor = db.conn.cursor()
+
+    # Check for name collision
+    cursor.execute("SELECT person_id FROM people WHERE name = ? AND person_id != ?",
+                   (new_name, person_id))
+    if cursor.fetchone():
+        db.close()
+        return f"Name '{new_name}' already exists", 400
+
+    cursor.execute("SELECT name FROM people WHERE person_id = ?", (person_id,))
+    old = cursor.fetchone()
+    old_name = old['name'] if old else '?'
+
+    cursor.execute("UPDATE people SET name = ? WHERE person_id = ?",
+                   (new_name, person_id))
+    db.conn.commit()
+    db.log_operation('rename', 'success', f'Renamed "{old_name}" to "{new_name}"')
+    db.close()
+
+    return redirect(url_for('person_detail', person_id=person_id))
+
+
 @app.route('/export_all', methods=['POST'])
 def export_all():
     """Trigger export of all tagged people to folders."""
