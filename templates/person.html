@@ -36,6 +36,20 @@
             <input type="text" name="new_name" value="{{ person.name }}" style="padding: 4px 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; width: 200px;">
             <button type="submit" style="padding: 4px 12px; font-size: 14px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer;">Rename</button>
         </form>
+        <form method="POST" action="/delete_person" style="display: inline; margin-left: 10px;" onsubmit="return confirm('Delete {{ person.name }}? This will unlink all {{ person.total_appearances }} faces.')">
+            <input type="hidden" name="person_id" value="{{ person.person_id }}">
+            <button type="submit" style="padding: 4px 12px; font-size: 14px; background: #f44336; color: white; border: none; border-radius: 4px; cursor: pointer;">Delete Person</button>
+        </form>
+    </div>
+
+    <div class="summary" style="display: flex; gap: 10px; align-items: center;">
+        {% if prev_person_id %}
+        <a href="/person/{{ prev_person_id }}" style="padding: 6px 14px; background: #607D8B; color: white; text-decoration: none; border-radius: 4px; font-size: 14px;">Prev</a>
+        {% endif %}
+        <a href="/stats" style="padding: 6px 14px; background: #607D8B; color: white; text-decoration: none; border-radius: 4px; font-size: 14px;">Back to List</a>
+        {% if next_person_id %}
+        <a href="/person/{{ next_person_id }}" style="padding: 6px 14px; background: #607D8B; color: white; text-decoration: none; border-radius: 4px; font-size: 14px;">Next</a>
+        {% endif %}
     </div>
 
     <div class="image-grid">
@@ -69,6 +83,13 @@
         }
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') closeModal();
+            var isTyping = document.activeElement.tagName === 'INPUT';
+            if (!isTyping && e.key === 'ArrowLeft' && {{ 'true' if prev_person_id else 'false' }}) {
+                window.location.href = '/person/{{ prev_person_id }}';
+            }
+            if (!isTyping && e.key === 'ArrowRight' && {{ 'true' if next_person_id else 'false' }}) {
+                window.location.href = '/person/{{ next_person_id }}';
+            }
         });
     </script>
 </body>

@@ -309,10 +309,23 @@ def person_detail(person_id):
             }
         images[img_id]['faces'].append(face)
 
+    # Get prev/next person IDs for navigation
+    cursor.execute("""
+        SELECT person_id FROM people
+        WHERE total_appearances > 0
+        ORDER BY total_appearances DESC, name
+    """)
+    all_people = [r['person_id'] for r in cursor.fetchall()]
+    curr_idx = all_people.index(person_id) if person_id in all_people else -1
+    prev_pid = all_people[curr_idx - 1] if curr_idx > 0 else None
+    next_pid = all_people[curr_idx + 1] if curr_idx >= 0 and curr_idx < len(all_people) - 1 else None
+
     db.close()
     return render_template('person.html', person=person,
                            images=list(images.values()),
-                           total_images=len(images))
+                           total_images=len(images),
+                           prev_person_id=prev_pid,
+                           next_person_id=next_pid)
 
 
 @app.route('/original_image/<int:image_id>')
@@ -359,6 +372,31 @@ def rename_person():
     db.close()
 
     return redirect(url_for('person_detail', person_id=person_id))
+
+
+@app.route('/delete_person', methods=['POST'])
+def delete_person():
+    """Delete a person and unlink all their faces."""
+    person_id = request.form.get('person_id', type=int)
+    if not person_id:
+        return redirect(url_for('stats'))
+
+    db = get_db()
+    cursor = db.conn.cursor()
+
+    cursor.execute("SELECT name FROM people WHERE person_id = ?", (person_id,))
+    row = cursor.fetchone()
+    name = row['name'] if row else '?'
+
+    # Unlink faces from this person
+    cursor.execute("UPDATE faces SET person_id = NULL WHERE person_id = ?", (person_id,))
+    # Delete the person record
+    cursor.execute("DELETE FROM people WHERE person_id = ?", (person_id,))
+    db.conn.commit()
+    db.log_operation('delete_person', 'success', f'Deleted person "{name}" (id={person_id})')
+    db.close()
+
+    return redirect(url_for('stats'))
 
 
 @app.route('/export_all', methods=['POST'])
