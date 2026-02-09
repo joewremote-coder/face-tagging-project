@@ -55,7 +55,6 @@ def compute_person_centroids(db):
     cursor.execute("""
         SELECT p.person_id, p.name
         FROM people p
-        WHERE p.total_appearances > 0
     """)
     people = cursor.fetchall()
 
@@ -227,6 +226,16 @@ def auto_tag(db, threshold=0.55, dry_run=False):
     print(f"Total auto-tagged: {matched + new_names}")
 
     if not dry_run:
+        # Update appearance counts for all people
+        cursor.execute("""
+            UPDATE people SET total_appearances = (
+                SELECT COUNT(*) FROM faces WHERE faces.person_id = people.person_id
+            )
+        """)
+        # Remove people with no appearances (stale entries)
+        cursor.execute("DELETE FROM people WHERE total_appearances = 0")
+        db.conn.commit()
+
         db.log_operation('auto_tag', 'success',
                          f'Auto-tagged {matched + new_names} clusters '
                          f'({matched} matched, {new_names} new)',

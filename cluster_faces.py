@@ -115,9 +115,8 @@ def run_clustering(args):
         cursor.execute("DELETE FROM cluster_faces")
         cursor.execute("UPDATE people SET cluster_id = NULL")
         cursor.execute("DELETE FROM clusters")
-        # Preserve people table — auto_tag will re-link faces to people
-        cursor.execute("UPDATE faces SET person_id = NULL")
-        cursor.execute("UPDATE people SET total_appearances = 0")
+        # Keep faces.person_id intact so auto_tag can compute centroids
+        # from existing links before reassigning
         db.conn.commit()
 
     # Load embeddings
