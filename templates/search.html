@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Search People</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+        h1 { color: #333; }
+        .nav { margin: 10px 0; }
+        .nav a { color: #4CAF50; text-decoration: none; margin-right: 15px; }
+        .nav a:hover { text-decoration: underline; }
+        .search-box { margin: 20px 0; }
+        .search-box input[type="text"] { padding: 10px; width: 300px; font-size: 16px; border: 2px solid #ccc; border-radius: 4px; }
+        .search-box button { padding: 10px 20px; font-size: 16px; background: #4CAF50; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .search-box button:hover { background: #45a049; }
+        table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; margin-top: 20px; }
+        th, td { padding: 10px 15px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #4CAF50; color: white; }
+        tr:hover { background: #f9f9f9; }
+        .result-count { color: #666; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <h1>Search People</h1>
+    <div class="nav">
+        <a href="/">Home</a>
+        <a href="/stats">Statistics</a>
+        <a href="/search">Search</a>
+    </div>
+
+    <div class="search-box">
+        <form method="GET" action="/search">
+            <input type="text" name="q" value="{{ query }}" placeholder="Enter person name..." autofocus>
+            <button type="submit">Search</button>
+        </form>
+    </div>
+
+    {% if query %}
+        {% if results %}
+        <p class="result-count">Found {{ results|length }} result(s) for "{{ query }}"</p>
+        <table>
+            <tr>
+                <th>#</th>
+                <th>Name</th>
+                <th>Image</th>
+                <th>Confidence</th>
+            </tr>
+            {% for r in results %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td>{{ r.name }}</td>
+                <td>{{ r.filename }}</td>
+                <td>{{ '%.3f'|format(r.detection_confidence) }}</td>
+            </tr>
+            {% endfor %}
+        </table>
+        {% else %}
+        <p>No results found for "{{ query }}"</p>
+        {% endif %}
+    {% endif %}
+</body>
+</html>

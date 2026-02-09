@@ -1,0 +1,10 @@
+insightface_env/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+face_crops/
+search_results/
+face_tagging.log
+*.csv

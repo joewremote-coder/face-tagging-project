@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Tagging Statistics</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+        h1 { color: #333; }
+        .nav { margin: 10px 0; }
+        .nav a { color: #4CAF50; text-decoration: none; margin-right: 15px; }
+        .nav a:hover { text-decoration: underline; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 20px 0; }
+        .stat-card { background: white; padding: 20px; border-radius: 8px; border: 1px solid #ddd; text-align: center; }
+        .stat-card .number { font-size: 36px; font-weight: bold; color: #4CAF50; }
+        .stat-card .label { color: #666; margin-top: 5px; }
+        table { width: 100%; border-collapse: collapse; background: white; border-radius: 8px; overflow: hidden; }
+        th, td { padding: 10px 15px; text-align: left; border-bottom: 1px solid #eee; }
+        th { background: #4CAF50; color: white; }
+        tr:hover { background: #f9f9f9; }
+    </style>
+</head>
+<body>
+    <h1>Tagging Statistics</h1>
+    <div class="nav">
+        <a href="/">Home</a>
+        <a href="/stats">Statistics</a>
+        <a href="/search">Search</a>
+    </div>
+
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="number">{{ stats.total_images }}</div>
+            <div class="label">Images</div>
+        </div>
+        <div class="stat-card">
+            <div class="number">{{ stats.total_faces }}</div>
+            <div class="label">Faces Detected</div>
+        </div>
+        <div class="stat-card">
+            <div class="number">{{ stats.total_clusters }}</div>
+            <div class="label">Clusters</div>
+        </div>
+        <div class="stat-card">
+            <div class="number">{{ stats.tagged_clusters }}</div>
+            <div class="label">Tagged</div>
+        </div>
+        <div class="stat-card">
+            <div class="number">{{ stats.total_people }}</div>
+            <div class="label">People Named</div>
+        </div>
+    </div>
+
+    {% if people %}
+    <h2>Tagged People</h2>
+    <table>
+        <tr>
+            <th>#</th>
+            <th>Name</th>
+            <th>Appearances</th>
+        </tr>
+        {% for person in people %}
+        <tr>
+            <td>{{ loop.index }}</td>
+            <td><a href="/search?q={{ person.name }}">{{ person.name }}</a></td>
+            <td>{{ person.total_appearances }}</td>
+        </tr>
+        {% endfor %}
+    </table>
+    {% else %}
+    <p>No people tagged yet. <a href="/">Start tagging</a></p>
+    {% endif %}
+</body>
+</html>

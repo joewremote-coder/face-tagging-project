@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Face Tagging</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+        h1 { color: #333; }
+        .progress { background: #e0e0e0; height: 30px; border-radius: 5px; margin: 20px 0; }
+        .progress-bar { background: #4CAF50; height: 100%; border-radius: 5px; transition: width 0.3s; min-width: 2%; text-align: center; color: white; line-height: 30px; font-weight: bold; }
+        .cluster { background: white; border: 2px solid #ddd; padding: 20px; margin: 20px 0; border-radius: 8px; }
+        .faces { display: flex; gap: 10px; margin: 20px 0; flex-wrap: wrap; }
+        .face-img { width: 150px; height: 150px; object-fit: cover; border: 2px solid #ccc; border-radius: 4px; }
+        .controls { margin: 20px 0; }
+        input[type="text"] { padding: 10px; width: 300px; font-size: 16px; border: 2px solid #ccc; border-radius: 4px; }
+        input[type="text"]:focus { border-color: #4CAF50; outline: none; }
+        button { padding: 10px 20px; font-size: 16px; margin: 5px; cursor: pointer; border: none; border-radius: 4px; }
+        .tag-btn { background: #4CAF50; color: white; }
+        .tag-btn:hover { background: #45a049; }
+        .skip-btn { background: #ff9800; color: white; }
+        .skip-btn:hover { background: #e68900; }
+        .delete-btn { background: #f44336; color: white; }
+        .delete-btn:hover { background: #d32f2f; }
+        .nav { margin: 10px 0; }
+        .nav a { color: #4CAF50; text-decoration: none; margin-right: 15px; }
+        .nav a:hover { text-decoration: underline; }
+        .shortcuts { color: #888; font-size: 13px; margin-top: 10px; }
+        .done { text-align: center; padding: 60px; }
+        .done h2 { color: #4CAF50; }
+        .image-list { color: #666; font-size: 13px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <h1>Face Tagging Interface</h1>
+    <div class="nav">
+        <a href="/">Home</a>
+        <a href="/stats">Statistics</a>
+        <a href="/search">Search</a>
+    </div>
+
+    <p>Progress: {{ tagged_count }}/{{ total_clusters }} clusters tagged ({{ percent }}%)</p>
+    <div class="progress">
+        <div class="progress-bar" style="width: {{ percent }}%">{{ percent }}%</div>
+    </div>
+
+    {% if cluster %}
+    <div class="cluster">
+        <h2>Cluster #{{ cluster.cluster_id }} ({{ cluster.face_count }} appearances)</h2>
+        <div class="faces">
+            {% for face in sample_faces %}
+            <img src="/face_crop/{{ face.face_id }}" class="face-img"
+                 title="Confidence: {{ '%.3f'|format(face.detection_confidence) }} - {{ face.filename }}">
+            {% endfor %}
+        </div>
+
+        <div class="controls">
+            <form method="POST" action="/tag_cluster" id="tag-form">
+                <input type="hidden" name="cluster_id" value="{{ cluster.cluster_id }}">
+                <label>Name: <input type="text" name="name" id="name-input" autofocus autocomplete="off"></label>
+                <button type="submit" class="tag-btn">Tag Cluster (Enter)</button>
+            </form>
+
+            <form method="POST" action="/skip_cluster" id="skip-form" style="display:inline">
+                <input type="hidden" name="cluster_id" value="{{ cluster.cluster_id }}">
+                <button type="submit" class="skip-btn">Skip (S)</button>
+            </form>
+
+            <form method="POST" action="/not_a_person" id="delete-form" style="display:inline">
+                <input type="hidden" name="cluster_id" value="{{ cluster.cluster_id }}">
+                <button type="submit" class="delete-btn">Not a Person (N)</button>
+            </form>
+        </div>
+
+        <div class="shortcuts">Keyboard: Enter = tag | S = skip | N = not a person</div>
+
+        {% if image_filenames %}
+        <div class="image-list">Images: {{ image_filenames|join(', ') }}</div>
+        {% endif %}
+    </div>
+    {% else %}
+    <div class="done">
+        <h2>All clusters tagged!</h2>
+        <p>You've tagged all {{ total_clusters }} clusters.</p>
+        <p><a href="/stats">View statistics</a> | <a href="/search">Search people</a></p>
+    </div>
+    {% endif %}
+
+    <script>
+        document.addEventListener('keydown', function(e) {
+            var input = document.getElementById('name-input');
+            var isTyping = document.activeElement === input;
+
+            if (e.key === 's' && !isTyping) {
+                e.preventDefault();
+                document.getElementById('skip-form').submit();
+            }
+            if (e.key === 'n' && !isTyping) {
+                e.preventDefault();
+                if (confirm('Mark this cluster as not a person?')) {
+                    document.getElementById('delete-form').submit();
+                }
+            }
+        });
+    </script>
+</body>
+</html>
