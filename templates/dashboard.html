@@ -50,6 +50,17 @@
         .links a.secondary { background: #607D8B; }
         .links a.secondary:hover { background: #546E7A; }
 
+        /* Settings panel */
+        .settings-toggle { font-size: 14px; color: #4CAF50; cursor: pointer; margin-left: 15px; }
+        .settings-toggle:hover { text-decoration: underline; }
+        .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-top: 12px; }
+        .settings-grid.hidden { display: none; }
+        .setting { display: flex; align-items: center; gap: 8px; }
+        .setting label { font-size: 13px; color: #555; min-width: 130px; }
+        .setting input[type="number"], .setting input[type="text"] { width: 80px; padding: 5px 8px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; }
+        .setting input[type="checkbox"] { margin: 0; }
+        .setting .hint { font-size: 11px; color: #999; }
+
         #status-idle { color: #999; }
         #status-running { color: #FF9800; font-weight: bold; }
         #status-done { color: #4CAF50; font-weight: bold; }
@@ -60,7 +71,7 @@
     <h1>Face Tagging Dashboard</h1>
     <div class="nav">
         <a href="/dashboard">Dashboard</a>
-        <a href="/">Tag Clusters</a>
+        <a href="/tag">Tag Clusters</a>
         <a href="/stats">People &amp; Stats</a>
         <a href="/search">Search</a>
     </div>
@@ -97,8 +108,53 @@
                 <input type="text" id="image-dir" name="image_dir" placeholder="Enter image directory path..." value="{{ last_image_dir or '' }}">
                 <label><input type="checkbox" id="recursive" name="recursive" checked> Recursive</label>
                 <button type="submit" class="btn btn-primary" id="run-btn">Run Pipeline</button>
+                <span class="settings-toggle" onclick="toggleSettings()">Settings</span>
             </div>
         </form>
+
+        <div class="settings-grid hidden" id="settings-panel">
+            <div class="setting">
+                <label>Stage Y min:</label>
+                <input type="number" id="s-y-min" value="700">
+                <span class="hint">px</span>
+            </div>
+            <div class="setting">
+                <label>Stage Y max:</label>
+                <input type="number" id="s-y-max" value="1050">
+                <span class="hint">px</span>
+            </div>
+            <div class="setting">
+                <label>Stage X min:</label>
+                <input type="number" id="s-x-min" value="1000">
+                <span class="hint">px</span>
+            </div>
+            <div class="setting">
+                <label>Min face height:</label>
+                <input type="number" id="s-face-height" value="140">
+                <span class="hint">px</span>
+            </div>
+            <div class="setting">
+                <label>Cluster threshold:</label>
+                <input type="number" id="s-cluster-thresh" value="0.6" step="0.05" min="0" max="1">
+                <span class="hint">cosine sim</span>
+            </div>
+            <div class="setting">
+                <label>Min cluster size:</label>
+                <input type="number" id="s-min-cluster" value="2" min="1">
+            </div>
+            <div class="setting">
+                <label>Match threshold:</label>
+                <input type="number" id="s-match-thresh" value="0.55" step="0.05" min="0" max="1">
+                <span class="hint">auto-tag</span>
+            </div>
+            <div class="setting">
+                <label>Batch size:</label>
+                <input type="number" id="s-batch-size" value="100" min="10" step="10">
+            </div>
+            <div class="setting">
+                <label><input type="checkbox" id="s-no-filter"> Disable stage filter</label>
+            </div>
+        </div>
 
         <div style="margin-top: 15px;">
             <div class="step-label">
@@ -139,7 +195,7 @@
         <h2>Quick Links</h2>
         <div class="links">
             <a href="/stats">Browse &amp; Rename People</a>
-            <a href="/">Tag Untagged Clusters</a>
+            <a href="/tag">Tag Untagged Clusters</a>
             <a href="/search">Search by Name</a>
             <a href="/stats" class="secondary" onclick="event.preventDefault(); fetch('/export_all', {method:'POST'}).then(()=>alert('Export complete!'))">Export All to Folders</a>
         </div>
@@ -148,6 +204,11 @@
     <script>
         let eventSource = null;
         let pipelineRunning = false;
+
+        function toggleSettings() {
+            const panel = document.getElementById('settings-panel');
+            panel.classList.toggle('hidden');
+        }
 
         function startPipeline(e) {
             e.preventDefault();
@@ -163,11 +224,26 @@
             document.getElementById('progress-fill').style.width = '0%';
             document.getElementById('progress-fill').textContent = '0%';
 
+            // Gather settings
+            const settings = {
+                image_dir: imageDir,
+                recursive: recursive,
+                y_min: parseInt(document.getElementById('s-y-min').value),
+                y_max: parseInt(document.getElementById('s-y-max').value),
+                x_min: parseInt(document.getElementById('s-x-min').value),
+                face_height_min: parseInt(document.getElementById('s-face-height').value),
+                cluster_threshold: parseFloat(document.getElementById('s-cluster-thresh').value),
+                min_cluster_size: parseInt(document.getElementById('s-min-cluster').value),
+                match_threshold: parseFloat(document.getElementById('s-match-thresh').value),
+                batch_size: parseInt(document.getElementById('s-batch-size').value),
+                no_filter: document.getElementById('s-no-filter').checked,
+            };
+
             // Start pipeline
             fetch('/run_pipeline', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({image_dir: imageDir, recursive: recursive})
+                body: JSON.stringify(settings)
             }).then(r => r.json()).then(data => {
                 if (data.error) {
                     appendLog('ERROR: ' + data.error);

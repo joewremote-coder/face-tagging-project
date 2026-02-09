@@ -45,6 +45,12 @@ def get_db():
 
 
 @app.route('/')
+def home():
+    """Redirect to dashboard."""
+    return redirect(url_for('dashboard'))
+
+
+@app.route('/tag')
 def index():
     """Main tagging interface - show next untagged cluster."""
     db = get_db()
@@ -394,9 +400,21 @@ def run_pipeline():
 
     pipeline_status['last_image_dir'] = image_dir
 
+    settings = {
+        'y_min': data.get('y_min', 700),
+        'y_max': data.get('y_max', 1050),
+        'x_min': data.get('x_min', 1000),
+        'face_height_min': data.get('face_height_min', 140),
+        'cluster_threshold': data.get('cluster_threshold', 0.6),
+        'min_cluster_size': data.get('min_cluster_size', 2),
+        'match_threshold': data.get('match_threshold', 0.55),
+        'batch_size': data.get('batch_size', 100),
+        'no_filter': data.get('no_filter', False),
+    }
+
     thread = threading.Thread(
         target=_run_pipeline_thread,
-        args=(image_dir, recursive),
+        args=(image_dir, recursive, settings),
         daemon=True
     )
     thread.start()
@@ -472,9 +490,11 @@ def db_stats():
     return jsonify(dict(s))
 
 
-def _run_pipeline_thread(image_dir, recursive):
+def _run_pipeline_thread(image_dir, recursive, settings=None):
     """Background thread that runs the full pipeline."""
     global pipeline_status
+    if settings is None:
+        settings = {}
 
     with pipeline_lock:
         pipeline_status['running'] = True
@@ -492,19 +512,30 @@ def _run_pipeline_thread(image_dir, recursive):
         pipeline_status['step'] = 'Processing Images'
         pipeline_status['progress'] = 0
         log(f'Starting image processing: {image_dir}')
-        _run_step_subprocess(
-            [sys.executable, 'process_images.py',
-             '--input', image_dir, '--db', DB_PATH]
-            + (['--recursive'] if recursive else []),
-            log, progress_range=(0, 60)
-        )
+        process_cmd = [
+            sys.executable, 'process_images.py',
+            '--input', image_dir, '--db', DB_PATH,
+            '--batch-size', str(settings.get('batch_size', 100)),
+            '--y-min', str(settings.get('y_min', 700)),
+            '--y-max', str(settings.get('y_max', 1050)),
+            '--x-min', str(settings.get('x_min', 1000)),
+            '--face-height-min', str(settings.get('face_height_min', 140)),
+        ]
+        if recursive:
+            process_cmd.append('--recursive')
+        if settings.get('no_filter'):
+            process_cmd.append('--no-filter')
+        _run_step_subprocess(process_cmd, log, progress_range=(0, 60))
 
         # Step 2: Cluster faces
         pipeline_status['step'] = 'Clustering Faces'
         pipeline_status['progress'] = 60
         log('Starting face clustering...')
         _run_step_subprocess(
-            [sys.executable, 'cluster_faces.py', '--db', DB_PATH, '--recalculate'],
+            [sys.executable, 'cluster_faces.py', '--db', DB_PATH,
+             '--recalculate',
+             '--threshold', str(settings.get('cluster_threshold', 0.6)),
+             '--min-cluster-size', str(settings.get('min_cluster_size', 2))],
             log, progress_range=(60, 85)
         )
 
@@ -513,7 +544,8 @@ def _run_pipeline_thread(image_dir, recursive):
         pipeline_status['progress'] = 85
         log('Starting auto-tagging...')
         _run_step_subprocess(
-            [sys.executable, 'auto_tag.py', '--db', DB_PATH],
+            [sys.executable, 'auto_tag.py', '--db', DB_PATH,
+             '--threshold', str(settings.get('match_threshold', 0.55))],
             log, progress_range=(85, 100)
         )
 
