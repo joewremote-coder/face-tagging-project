@@ -99,13 +99,14 @@ def save_face_crop(img, bbox, output_path, padding=30):
     cv2.imwrite(str(output_path), crop)
 
 
-def find_images(input_dir):
+def find_images(input_dir, recursive=False):
     """Find all image files in a directory."""
     input_path = Path(input_dir)
     images = []
+    search = input_path.rglob if recursive else input_path.glob
     for ext in IMAGE_EXTENSIONS:
-        images.extend(input_path.glob(f'*{ext}'))
-        images.extend(input_path.glob(f'*{ext.upper()}'))
+        images.extend(search(f'*{ext}'))
+        images.extend(search(f'*{ext.upper()}'))
     return sorted(set(images))
 
 
@@ -122,7 +123,7 @@ def process_images(args):
     db = FaceDatabase(args.db)
 
     # Find images
-    all_images = find_images(args.input_dir)
+    all_images = find_images(args.input_dir, recursive=args.recursive)
     if not all_images:
         print(f"No images found in {args.input_dir}")
         db.close()
@@ -313,6 +314,8 @@ def parse_args():
     parser.add_argument('--no-save-crops', dest='save_crops',
                         action='store_false',
                         help='Do not save face crop images')
+    parser.add_argument('--recursive', action='store_true',
+                        help='Scan subdirectories recursively')
     parser.set_defaults(save_crops=True)
 
     return parser.parse_args()
