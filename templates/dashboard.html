@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Face Tagging Dashboard</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+        h1 { color: #333; }
+        .nav { margin: 10px 0; }
+        .nav a { color: #4CAF50; text-decoration: none; margin-right: 15px; }
+        .nav a:hover { text-decoration: underline; }
+
+        .panel { background: white; padding: 20px; border-radius: 8px; border: 1px solid #ddd; margin: 15px 0; }
+        .panel h2 { margin-top: 0; color: #333; font-size: 18px; }
+
+        /* Pipeline input */
+        .input-row { display: flex; gap: 10px; align-items: center; }
+        .input-row input[type="text"] { flex: 1; padding: 10px; font-size: 15px; border: 2px solid #ccc; border-radius: 4px; }
+        .input-row label { font-size: 14px; color: #555; white-space: nowrap; }
+        .btn { padding: 10px 20px; font-size: 15px; border: none; border-radius: 4px; cursor: pointer; }
+        .btn-primary { background: #4CAF50; color: white; }
+        .btn-primary:hover { background: #45a049; }
+        .btn-primary:disabled { background: #aaa; cursor: not-allowed; }
+        .btn-danger { background: #e53935; color: white; }
+
+        /* Stats grid */
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 15px 0; }
+        .stat-card { background: white; padding: 15px; border-radius: 8px; border: 1px solid #ddd; text-align: center; }
+        .stat-card .number { font-size: 28px; font-weight: bold; color: #4CAF50; }
+        .stat-card .label { color: #666; margin-top: 3px; font-size: 13px; }
+
+        /* GPU monitor */
+        .gpu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .gpu-card { text-align: center; padding: 10px; }
+        .gpu-card .value { font-size: 24px; font-weight: bold; color: #2196F3; }
+        .gpu-card .label { color: #666; font-size: 12px; }
+        .gpu-bar { height: 8px; background: #e0e0e0; border-radius: 4px; margin-top: 5px; }
+        .gpu-bar-fill { height: 100%; background: #2196F3; border-radius: 4px; transition: width 0.5s; }
+
+        /* Pipeline status */
+        .progress-bar { height: 24px; background: #e0e0e0; border-radius: 12px; overflow: hidden; margin: 10px 0; }
+        .progress-fill { height: 100%; background: linear-gradient(90deg, #4CAF50, #66BB6A); border-radius: 12px; transition: width 0.3s; display: flex; align-items: center; justify-content: center; color: white; font-size: 12px; font-weight: bold; min-width: 40px; }
+        .step-label { font-size: 14px; color: #555; margin-bottom: 5px; }
+        .step-label .active { color: #4CAF50; font-weight: bold; }
+        .log-box { background: #1e1e1e; color: #d4d4d4; font-family: monospace; font-size: 13px; padding: 12px; border-radius: 4px; height: 200px; overflow-y: auto; margin-top: 10px; white-space: pre-wrap; word-wrap: break-word; }
+
+        /* Quick links */
+        .links { display: flex; gap: 10px; flex-wrap: wrap; }
+        .links a { padding: 10px 18px; background: #4CAF50; color: white; text-decoration: none; border-radius: 4px; font-size: 14px; }
+        .links a:hover { background: #45a049; }
+        .links a.secondary { background: #607D8B; }
+        .links a.secondary:hover { background: #546E7A; }
+
+        #status-idle { color: #999; }
+        #status-running { color: #FF9800; font-weight: bold; }
+        #status-done { color: #4CAF50; font-weight: bold; }
+        #status-error { color: #e53935; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <h1>Face Tagging Dashboard</h1>
+    <div class="nav">
+        <a href="/dashboard">Dashboard</a>
+        <a href="/">Tag Clusters</a>
+        <a href="/stats">People &amp; Stats</a>
+        <a href="/search">Search</a>
+    </div>
+
+    <!-- Database Stats -->
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="number" id="stat-images">{{ stats.total_images }}</div>
+            <div class="label">Images</div>
+        </div>
+        <div class="stat-card">
+            <div class="number" id="stat-faces">{{ stats.total_faces }}</div>
+            <div class="label">Faces</div>
+        </div>
+        <div class="stat-card">
+            <div class="number" id="stat-clusters">{{ stats.total_clusters }}</div>
+            <div class="label">Clusters</div>
+        </div>
+        <div class="stat-card">
+            <div class="number" id="stat-people">{{ stats.total_people }}</div>
+            <div class="label">People</div>
+        </div>
+        <div class="stat-card">
+            <div class="number" id="stat-tagged">{{ stats.tagged_clusters }}</div>
+            <div class="label">Tagged</div>
+        </div>
+    </div>
+
+    <!-- Pipeline Control -->
+    <div class="panel">
+        <h2>Run Pipeline</h2>
+        <form id="pipeline-form" onsubmit="startPipeline(event)">
+            <div class="input-row">
+                <input type="text" id="image-dir" name="image_dir" placeholder="Enter image directory path..." value="{{ last_image_dir or '' }}">
+                <label><input type="checkbox" id="recursive" name="recursive" checked> Recursive</label>
+                <button type="submit" class="btn btn-primary" id="run-btn">Run Pipeline</button>
+            </div>
+        </form>
+
+        <div style="margin-top: 15px;">
+            <div class="step-label">
+                Status: <span id="pipeline-status">
+                    <span id="status-idle">Idle</span>
+                </span>
+            </div>
+            <div class="progress-bar">
+                <div class="progress-fill" id="progress-fill" style="width: 0%">0%</div>
+            </div>
+            <div class="log-box" id="log-box">Ready. Enter an image directory and click Run Pipeline.</div>
+        </div>
+    </div>
+
+    <!-- GPU Monitor -->
+    <div class="panel">
+        <h2>GPU Monitor</h2>
+        <div class="gpu-grid">
+            <div class="gpu-card">
+                <div class="value" id="gpu-util">--</div>
+                <div class="label">GPU Utilization</div>
+                <div class="gpu-bar"><div class="gpu-bar-fill" id="gpu-util-bar" style="width: 0%"></div></div>
+            </div>
+            <div class="gpu-card">
+                <div class="value" id="gpu-mem">--</div>
+                <div class="label">VRAM Used</div>
+                <div class="gpu-bar"><div class="gpu-bar-fill" id="gpu-mem-bar" style="width: 0%"></div></div>
+            </div>
+            <div class="gpu-card">
+                <div class="value" id="gpu-temp">--</div>
+                <div class="label">Temperature</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Links -->
+    <div class="panel">
+        <h2>Quick Links</h2>
+        <div class="links">
+            <a href="/stats">Browse &amp; Rename People</a>
+            <a href="/">Tag Untagged Clusters</a>
+            <a href="/search">Search by Name</a>
+            <a href="/stats" class="secondary" onclick="event.preventDefault(); fetch('/export_all', {method:'POST'}).then(()=>alert('Export complete!'))">Export All to Folders</a>
+        </div>
+    </div>
+
+    <script>
+        let eventSource = null;
+        let pipelineRunning = false;
+
+        function startPipeline(e) {
+            e.preventDefault();
+            if (pipelineRunning) return;
+
+            const imageDir = document.getElementById('image-dir').value.trim();
+            if (!imageDir) { alert('Please enter an image directory path'); return; }
+
+            const recursive = document.getElementById('recursive').checked;
+            pipelineRunning = true;
+            document.getElementById('run-btn').disabled = true;
+            document.getElementById('log-box').textContent = '';
+            document.getElementById('progress-fill').style.width = '0%';
+            document.getElementById('progress-fill').textContent = '0%';
+
+            // Start pipeline
+            fetch('/run_pipeline', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({image_dir: imageDir, recursive: recursive})
+            }).then(r => r.json()).then(data => {
+                if (data.error) {
+                    appendLog('ERROR: ' + data.error);
+                    pipelineRunning = false;
+                    document.getElementById('run-btn').disabled = false;
+                    return;
+                }
+                // Connect to SSE for progress
+                connectSSE();
+            });
+        }
+
+        function connectSSE() {
+            if (eventSource) eventSource.close();
+            eventSource = new EventSource('/pipeline_status');
+
+            eventSource.onmessage = function(e) {
+                const data = JSON.parse(e.data);
+                updateStatus(data);
+            };
+
+            eventSource.onerror = function() {
+                eventSource.close();
+                eventSource = null;
+            };
+        }
+
+        function updateStatus(data) {
+            // Update step label
+            const statusEl = document.getElementById('pipeline-status');
+            if (data.complete) {
+                statusEl.innerHTML = '<span id="status-done">Complete</span>';
+                pipelineRunning = false;
+                document.getElementById('run-btn').disabled = false;
+                if (eventSource) { eventSource.close(); eventSource = null; }
+                refreshStats();
+            } else if (data.error) {
+                statusEl.innerHTML = '<span id="status-error">Error: ' + data.step + '</span>';
+                pipelineRunning = false;
+                document.getElementById('run-btn').disabled = false;
+                if (eventSource) { eventSource.close(); eventSource = null; }
+            } else {
+                statusEl.innerHTML = '<span id="status-running">' + data.step + '</span>';
+            }
+
+            // Update progress bar
+            const pct = data.progress || 0;
+            document.getElementById('progress-fill').style.width = pct + '%';
+            document.getElementById('progress-fill').textContent = pct + '%';
+
+            // Append log message
+            if (data.message) {
+                appendLog(data.message);
+            }
+        }
+
+        function appendLog(msg) {
+            const box = document.getElementById('log-box');
+            box.textContent += msg + '\n';
+            box.scrollTop = box.scrollHeight;
+        }
+
+        function refreshStats() {
+            fetch('/db_stats').then(r => r.json()).then(data => {
+                document.getElementById('stat-images').textContent = data.total_images;
+                document.getElementById('stat-faces').textContent = data.total_faces;
+                document.getElementById('stat-clusters').textContent = data.total_clusters;
+                document.getElementById('stat-people').textContent = data.total_people;
+                document.getElementById('stat-tagged').textContent = data.tagged_clusters;
+            });
+        }
+
+        // GPU polling
+        function pollGPU() {
+            fetch('/gpu_stats').then(r => r.json()).then(data => {
+                if (data.error) return;
+                document.getElementById('gpu-util').textContent = data.gpu_util + '%';
+                document.getElementById('gpu-util-bar').style.width = data.gpu_util + '%';
+                document.getElementById('gpu-mem').textContent = data.mem_used + ' / ' + data.mem_total + ' MB';
+                const memPct = Math.round(data.mem_used / data.mem_total * 100);
+                document.getElementById('gpu-mem-bar').style.width = memPct + '%';
+                if (data.temperature !== undefined) {
+                    document.getElementById('gpu-temp').textContent = data.temperature + '\u00B0C';
+                }
+            }).catch(() => {});
+        }
+
+        setInterval(pollGPU, 2000);
+        pollGPU();
+    </script>
+</body>
+</html>

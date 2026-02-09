@@ -6,9 +6,15 @@ Shows sample faces per cluster, tracks progress, supports keyboard shortcuts.
 """
 
 import argparse
+import io
+import json
 import logging
 import os
-from flask import Flask, render_template, request, redirect, url_for, send_file, jsonify
+import subprocess
+import sys
+import threading
+import time
+from flask import Flask, render_template, request, redirect, url_for, send_file, jsonify, Response
 from database import FaceDatabase
 
 logger = logging.getLogger(__name__)
@@ -19,6 +25,18 @@ app = Flask(__name__)
 DB_PATH = 'faces.db'
 SAMPLES_PER_CLUSTER = 5
 EXPORT_DIR = 'exported_people'
+
+# Pipeline state
+pipeline_lock = threading.Lock()
+pipeline_status = {
+    'running': False,
+    'step': '',
+    'progress': 0,
+    'messages': [],
+    'complete': False,
+    'error': False,
+    'last_image_dir': '',
+}
 
 
 def get_db():
@@ -347,6 +365,220 @@ def export_all():
     return redirect(url_for('stats'))
 
 
+# --- Dashboard and Pipeline Routes ---
+
+@app.route('/dashboard')
+def dashboard():
+    """Main dashboard with pipeline controls."""
+    db = get_db()
+    s = db.get_processing_stats()
+    db.close()
+    return render_template('dashboard.html', stats=s,
+                           last_image_dir=pipeline_status.get('last_image_dir', ''))
+
+
+@app.route('/run_pipeline', methods=['POST'])
+def run_pipeline():
+    """Start the processing pipeline in a background thread."""
+    if pipeline_status['running']:
+        return jsonify({'error': 'Pipeline already running'}), 409
+
+    data = request.get_json()
+    image_dir = data.get('image_dir', '').strip()
+    recursive = data.get('recursive', True)
+
+    if not image_dir:
+        return jsonify({'error': 'No image directory specified'}), 400
+    if not os.path.isdir(image_dir):
+        return jsonify({'error': f'Directory not found: {image_dir}'}), 400
+
+    pipeline_status['last_image_dir'] = image_dir
+
+    thread = threading.Thread(
+        target=_run_pipeline_thread,
+        args=(image_dir, recursive),
+        daemon=True
+    )
+    thread.start()
+    return jsonify({'status': 'started'})
+
+
+@app.route('/pipeline_status')
+def pipeline_status_sse():
+    """SSE endpoint for streaming pipeline progress."""
+    def generate():
+        last_idx = 0
+        while True:
+            msgs = pipeline_status['messages']
+            # Send new messages
+            while last_idx < len(msgs):
+                data = {
+                    'step': pipeline_status['step'],
+                    'progress': pipeline_status['progress'],
+                    'message': msgs[last_idx],
+                    'complete': pipeline_status['complete'],
+                    'error': pipeline_status['error'],
+                }
+                yield f"data: {json.dumps(data)}\n\n"
+                last_idx += 1
+
+            if pipeline_status['complete'] or pipeline_status['error']:
+                # Send final status
+                data = {
+                    'step': pipeline_status['step'],
+                    'progress': pipeline_status['progress'],
+                    'complete': pipeline_status['complete'],
+                    'error': pipeline_status['error'],
+                    'message': '',
+                }
+                yield f"data: {json.dumps(data)}\n\n"
+                break
+
+            time.sleep(0.5)
+
+    return Response(generate(), mimetype='text/event-stream',
+                    headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+
+@app.route('/gpu_stats')
+def gpu_stats():
+    """Return current GPU utilization stats."""
+    try:
+        result = subprocess.run(
+            ['nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu',
+             '--format=csv,noheader,nounits'],
+            capture_output=True, text=True, timeout=5
+        )
+        if result.returncode != 0:
+            return jsonify({'error': 'nvidia-smi failed'})
+
+        parts = result.stdout.strip().split(', ')
+        return jsonify({
+            'gpu_util': int(parts[0]),
+            'mem_used': int(parts[1]),
+            'mem_total': int(parts[2]),
+            'temperature': int(parts[3]) if len(parts) > 3 else None,
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)})
+
+
+@app.route('/db_stats')
+def db_stats():
+    """Return current database stats as JSON."""
+    db = get_db()
+    s = db.get_processing_stats()
+    db.close()
+    return jsonify(dict(s))
+
+
+def _run_pipeline_thread(image_dir, recursive):
+    """Background thread that runs the full pipeline."""
+    global pipeline_status
+
+    with pipeline_lock:
+        pipeline_status['running'] = True
+        pipeline_status['complete'] = False
+        pipeline_status['error'] = False
+        pipeline_status['messages'] = []
+        pipeline_status['progress'] = 0
+        pipeline_status['step'] = ''
+
+    def log(msg):
+        pipeline_status['messages'].append(msg)
+
+    try:
+        # Step 1: Process images
+        pipeline_status['step'] = 'Processing Images'
+        pipeline_status['progress'] = 0
+        log(f'Starting image processing: {image_dir}')
+        _run_step_subprocess(
+            [sys.executable, 'process_images.py',
+             '--input', image_dir, '--db', DB_PATH]
+            + (['--recursive'] if recursive else []),
+            log, progress_range=(0, 60)
+        )
+
+        # Step 2: Cluster faces
+        pipeline_status['step'] = 'Clustering Faces'
+        pipeline_status['progress'] = 60
+        log('Starting face clustering...')
+        _run_step_subprocess(
+            [sys.executable, 'cluster_faces.py', '--db', DB_PATH, '--recalculate'],
+            log, progress_range=(60, 85)
+        )
+
+        # Step 3: Auto-tag
+        pipeline_status['step'] = 'Auto-Tagging'
+        pipeline_status['progress'] = 85
+        log('Starting auto-tagging...')
+        _run_step_subprocess(
+            [sys.executable, 'auto_tag.py', '--db', DB_PATH],
+            log, progress_range=(85, 100)
+        )
+
+        pipeline_status['step'] = 'Complete'
+        pipeline_status['progress'] = 100
+        log('Pipeline complete!')
+        pipeline_status['complete'] = True
+
+    except Exception as e:
+        pipeline_status['error'] = True
+        log(f'ERROR: {str(e)}')
+        logger.exception("Pipeline failed")
+
+    finally:
+        pipeline_status['running'] = False
+
+
+def _run_step_subprocess(cmd, log_fn, progress_range=(0, 100)):
+    """Run a pipeline step as subprocess, capturing output line by line."""
+    start_pct, end_pct = progress_range
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+
+    lines = []
+    for line in proc.stdout:
+        line = line.rstrip()
+        if not line:
+            continue
+        # Filter out tqdm noise (partial progress bars)
+        if '\r' in line:
+            line = line.split('\r')[-1]
+        if line.startswith('Batch ') and '%|' in line:
+            continue  # skip tqdm progress bar fragments
+        lines.append(line)
+        log_fn(line)
+
+        # Estimate progress within this step based on "Batch X/Y" pattern
+        if 'Batch ' in line and 'complete' in line:
+            try:
+                # "Batch 5 complete: 100 images, 248 stage faces so far"
+                # or "Processing batch 5/60"
+                pass  # just let it accumulate
+            except Exception:
+                pass
+
+        # Simple progress: interpolate based on line count
+        if len(lines) > 0:
+            # Clamp between start and end
+            pct = min(start_pct + (end_pct - start_pct) * min(len(lines), 200) / 200,
+                      end_pct - 1)
+            pipeline_status['progress'] = int(pct)
+
+    proc.wait()
+    if proc.returncode != 0:
+        raise RuntimeError(f'Step failed with exit code {proc.returncode}')
+
+    pipeline_status['progress'] = end_pct
+
+
 def main():
     global DB_PATH, SAMPLES_PER_CLUSTER, EXPORT_DIR
 
@@ -378,9 +610,9 @@ def main():
         ]
     )
 
-    print(f"Face Tagging UI")
+    print(f"Face Tagging Dashboard")
     print(f"Database: {DB_PATH}")
-    print(f"Starting server at http://{args.host}:{args.port}")
+    print(f"Dashboard: http://{args.host}:{args.port}/dashboard")
 
     app.run(host=args.host, port=args.port, debug=False)
 

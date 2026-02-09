@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Face Tagging
+Comment=Face Recognition Tagging Dashboard
+Exec=/home/ai1/Documents/HDD/joeworm/face_tagging_project/launch.sh
+Path=/home/ai1/Documents/HDD/joeworm/face_tagging_project
+Terminal=true
+Type=Application
+Categories=Utility;
