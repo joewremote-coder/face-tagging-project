@@ -6,5 +6,6 @@ __pycache__/
 *.db-shm
 face_crops/
 search_results/
+exported_people/
 face_tagging.log
 *.csv
