@@ -86,6 +86,15 @@
             {% endif %}
         </h2>
         <div style="display: flex; gap: 15px; align-items: flex-start; flex-wrap: wrap;">
+            {% if not active_project and stats.total_images > 0 %}
+            <div style="margin-bottom: 10px; padding: 10px; background: #FFF3E0; border-radius: 4px; border: 1px solid #FFE0B2;">
+                <span style="font-size: 13px; color: #E65100;">Your data is in the root directory. Give it a project name:</span>
+                <div style="display: flex; gap: 8px; margin-top: 6px; align-items: center;">
+                    <input type="text" id="convert-name" placeholder="e.g. KT Comedy Shows" style="padding: 6px 10px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; width: 220px;">
+                    <button class="btn btn-primary" onclick="convertDefault()" style="padding: 6px 14px;">Convert</button>
+                </div>
+            </div>
+            {% endif %}
             <div>
                 <select id="project-select" onchange="switchProject(this.value)" style="padding: 8px; font-size: 14px; border-radius: 4px; border: 1px solid #ccc; min-width: 200px;">
                     <option value="">(default - no project)</option>
@@ -193,6 +202,9 @@
                 <label>Import names from:</label>
                 <select id="s-reference-project" style="padding: 5px 8px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; min-width: 150px;">
                     <option value="">None (start fresh)</option>
+                    {% if active_project %}
+                    <option value="__default__">Default (root DB)</option>
+                    {% endif %}
                     {% for p in projects %}
                     {% if p.slug != active_project %}
                     <option value="{{ p.slug }}">{{ p.name }}</option>
@@ -403,6 +415,19 @@
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({slug: slug})
+            }).then(r => r.json()).then(data => {
+                if (data.error) { alert(data.error); return; }
+                window.location.reload();
+            });
+        }
+
+        function convertDefault() {
+            const name = document.getElementById('convert-name').value.trim();
+            if (!name) { alert('Please enter a project name'); return; }
+            fetch('/convert_default_project', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name: name})
             }).then(r => r.json()).then(data => {
                 if (data.error) { alert(data.error); return; }
                 window.location.reload();

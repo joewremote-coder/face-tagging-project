@@ -538,6 +538,64 @@ def switch_project():
     return jsonify({'status': 'switched', 'slug': slug})
 
 
+@app.route('/convert_default_project', methods=['POST'])
+def convert_default_project():
+    """Convert the root-level default data into a named project."""
+    data = request.get_json()
+    name = data.get('name', '').strip()
+    if not name:
+        return jsonify({'error': 'Project name is required'}), 400
+    if ACTIVE_PROJECT_SLUG is not None:
+        return jsonify({'error': 'Already in a named project'}), 400
+
+    # Check root-level data exists
+    if not os.path.exists('faces.db'):
+        return jsonify({'error': 'No root-level faces.db found'}), 400
+
+    slug = _slugify(name)
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+    if os.path.exists(project_dir):
+        return jsonify({'error': f'Project "{slug}" already exists'}), 400
+
+    os.makedirs(project_dir, exist_ok=True)
+
+    # Move root-level files into project dir
+    if os.path.exists('faces.db'):
+        shutil.move('faces.db', os.path.join(project_dir, 'faces.db'))
+    # Move WAL/SHM files too
+    for ext in ('-wal', '-shm'):
+        if os.path.exists(f'faces.db{ext}'):
+            shutil.move(f'faces.db{ext}', os.path.join(project_dir, f'faces.db{ext}'))
+    if os.path.exists('face_crops'):
+        shutil.move('face_crops', os.path.join(project_dir, 'face_crops'))
+    if os.path.exists('exported_people'):
+        shutil.move('exported_people', os.path.join(project_dir, 'exported_people'))
+
+    # Update face_crop_path in DB from "face_crops/x" to "projects/slug/face_crops/x"
+    new_prefix = os.path.join(project_dir, '')  # e.g. "projects/slug/"
+    db = FaceDatabase(os.path.join(project_dir, 'faces.db'))
+    cursor = db.conn.cursor()
+    cursor.execute("""
+        UPDATE faces SET face_crop_path = ? || face_crop_path
+        WHERE face_crop_path IS NOT NULL
+    """, (new_prefix,))
+    db.conn.commit()
+    db.close()
+
+    # Create project.json
+    now = datetime.now().isoformat()
+    with open(os.path.join(project_dir, 'project.json'), 'w') as f:
+        json.dump({'name': name, 'slug': slug, 'source_image_dir': '', 'created': now}, f, indent=2)
+
+    # Add to registry and switch
+    reg = _load_projects()
+    reg['projects'].append({'slug': slug, 'name': name, 'created': now, 'source_image_dir': ''})
+    _save_projects(reg)
+    _switch_project(slug)
+
+    return jsonify({'status': 'converted', 'slug': slug})
+
+
 @app.route('/delete_project', methods=['POST'])
 def delete_project_route():
     """Delete a project and all its data."""
@@ -749,10 +807,13 @@ def _run_pipeline_thread(image_dir, recursive, settings=None):
         ]
         ref_slug = settings.get('reference_project', '')
         if ref_slug:
-            ref_db = os.path.join(PROJECTS_DIR, ref_slug, 'faces.db')
+            if ref_slug == '__default__':
+                ref_db = 'faces.db'
+            else:
+                ref_db = os.path.join(PROJECTS_DIR, ref_slug, 'faces.db')
             if os.path.exists(ref_db):
                 auto_tag_cmd.extend(['--reference-db', ref_db])
-                log(f'Importing known people from project: {ref_slug}')
+                log(f'Importing known people from: {ref_slug}')
         _run_step_subprocess(auto_tag_cmd, log, progress_range=(85, 100))
 
         pipeline_status['step'] = 'Complete'
