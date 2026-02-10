@@ -7,5 +7,6 @@ __pycache__/
 face_crops/
 search_results/
 exported_people/
+projects/
 face_tagging.log
 *.csv

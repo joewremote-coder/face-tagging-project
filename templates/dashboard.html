@@ -76,6 +76,37 @@
         <a href="/search">Search</a>
     </div>
 
+    <!-- Project Selector -->
+    <div class="panel">
+        <h2>Project
+            {% if active_project %}
+            <span style="color: #4CAF50; font-size: 16px; margin-left: 10px;">{{ active_project }}</span>
+            {% else %}
+            <span style="color: #999; font-size: 16px; margin-left: 10px;">(default - no project)</span>
+            {% endif %}
+        </h2>
+        <div style="display: flex; gap: 15px; align-items: flex-start; flex-wrap: wrap;">
+            <div>
+                <select id="project-select" onchange="switchProject(this.value)" style="padding: 8px; font-size: 14px; border-radius: 4px; border: 1px solid #ccc; min-width: 200px;">
+                    <option value="">(default - no project)</option>
+                    {% for p in projects %}
+                    <option value="{{ p.slug }}" {% if p.slug == active_project %}selected{% endif %}>{{ p.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div style="border-left: 1px solid #ddd; padding-left: 15px;">
+                <span class="settings-toggle" onclick="toggleNewProject()">+ New Project</span>
+                <div id="new-project-form" style="display: none; margin-top: 10px;">
+                    <div style="display: flex; flex-direction: column; gap: 8px;">
+                        <input type="text" id="new-project-name" placeholder="Project name..." style="padding: 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; width: 250px;">
+                        <input type="text" id="new-project-dir" placeholder="Source image directory (optional)..." style="padding: 8px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; width: 250px;">
+                        <button class="btn btn-primary" onclick="createProject()" style="width: fit-content;">Create Project</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Database Stats -->
     <div class="stats-grid">
         <div class="stat-card">
@@ -153,6 +184,22 @@
             </div>
             <div class="setting">
                 <label><input type="checkbox" id="s-no-filter"> Disable stage filter</label>
+            </div>
+            <div class="setting">
+                <label><input type="checkbox" id="s-force-rescan"> Force rescan</label>
+                <span class="hint">Re-extract after changing filters</span>
+            </div>
+            <div class="setting">
+                <label>Import names from:</label>
+                <select id="s-reference-project" style="padding: 5px 8px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; min-width: 150px;">
+                    <option value="">None (start fresh)</option>
+                    {% for p in projects %}
+                    {% if p.slug != active_project %}
+                    <option value="{{ p.slug }}">{{ p.name }}</option>
+                    {% endif %}
+                    {% endfor %}
+                </select>
+                <span class="hint">auto-tag</span>
             </div>
         </div>
 
@@ -237,6 +284,8 @@
                 match_threshold: parseFloat(document.getElementById('s-match-thresh').value),
                 batch_size: parseInt(document.getElementById('s-batch-size').value),
                 no_filter: document.getElementById('s-no-filter').checked,
+                force_rescan: document.getElementById('s-force-rescan').checked,
+                reference_project: document.getElementById('s-reference-project').value,
             };
 
             // Start pipeline
@@ -333,6 +382,46 @@
 
         setInterval(pollGPU, 2000);
         pollGPU();
+
+        // Project management
+        function toggleNewProject() {
+            const form = document.getElementById('new-project-form');
+            form.style.display = form.style.display === 'none' ? 'block' : 'none';
+        }
+
+        function switchProject(slug) {
+            if (slug === '') {
+                // Switch to default (no project) — reload without active project
+                fetch('/switch_project', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({slug: '__default__'})
+                }).then(() => window.location.reload());
+                return;
+            }
+            fetch('/switch_project', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({slug: slug})
+            }).then(r => r.json()).then(data => {
+                if (data.error) { alert(data.error); return; }
+                window.location.reload();
+            });
+        }
+
+        function createProject() {
+            const name = document.getElementById('new-project-name').value.trim();
+            const dir = document.getElementById('new-project-dir').value.trim();
+            if (!name) { alert('Please enter a project name'); return; }
+            fetch('/create_project', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({name: name, source_image_dir: dir})
+            }).then(r => r.json()).then(data => {
+                if (data.error) { alert(data.error); return; }
+                window.location.reload();
+            });
+        }
     </script>
 </body>
 </html>

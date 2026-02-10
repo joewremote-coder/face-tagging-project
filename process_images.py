@@ -192,7 +192,22 @@ def process_images(args):
                 # Add or get image record
                 existing = db.get_image_by_path(filepath)
                 if existing and existing['processing_status'] == 'completed':
-                    continue
+                    if not args.force:
+                        continue
+                    # Force rescan: delete old faces for this image
+                    cursor = db.conn.cursor()
+                    cursor.execute("SELECT face_id FROM faces WHERE image_id = ?",
+                                   (existing['image_id'],))
+                    old_face_ids = [r['face_id'] for r in cursor.fetchall()]
+                    if old_face_ids:
+                        placeholders = ','.join('?' * len(old_face_ids))
+                        cursor.execute(f"DELETE FROM cluster_faces WHERE face_id IN ({placeholders})",
+                                       old_face_ids)
+                        cursor.execute(f"DELETE FROM faces WHERE face_id IN ({placeholders})",
+                                       old_face_ids)
+                    cursor.execute("UPDATE images SET processing_status = 'pending', faces_detected = 0 WHERE image_id = ?",
+                                   (existing['image_id'],))
+                    db.conn.commit()
                 if existing:
                     image_id = existing['image_id']
                 else:
@@ -299,6 +314,8 @@ def parse_args():
                         help='Skip already processed images (default: True)')
     parser.add_argument('--no-resume', dest='resume', action='store_false',
                         help='Reprocess all images')
+    parser.add_argument('--force', action='store_true',
+                        help='Force rescan: delete old faces and reprocess completed images')
 
     # Filtering parameters
     parser.add_argument('--y-min', type=int, default=700,

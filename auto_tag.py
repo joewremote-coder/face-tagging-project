@@ -8,6 +8,7 @@ Automatically tags untagged clusters by:
 
 import argparse
 import logging
+import os
 import random
 import numpy as np
 
@@ -148,13 +149,14 @@ def create_person_for_cluster(db, cluster_id, name):
     return person_id
 
 
-def auto_tag(db, threshold=0.55, dry_run=False):
+def auto_tag(db, threshold=0.55, dry_run=False, reference_db_path=None):
     """Auto-tag all untagged clusters.
 
     Args:
         db: FaceDatabase instance
         threshold: Cosine similarity threshold for matching known people
         dry_run: If True, show what would happen without making changes
+        reference_db_path: Optional path to another project's DB to import known people from
     """
     cursor = db.conn.cursor()
 
@@ -175,7 +177,24 @@ def auto_tag(db, threshold=0.55, dry_run=False):
 
     # Compute known person centroids
     person_centroids = compute_person_centroids(db)
-    print(f"Known people: {len(person_centroids)}")
+    print(f"Known people (this project): {len(person_centroids)}")
+
+    # Import centroids from reference DB if provided
+    ref_centroids = {}
+    if reference_db_path and os.path.exists(reference_db_path):
+        ref_db = FaceDatabase(reference_db_path)
+        ref_centroids = compute_person_centroids(ref_db)
+        ref_db.close()
+        # Only import people not already known in this project
+        known_names = {d['name'] for d in person_centroids.values()}
+        imported = 0
+        for ref_pid, ref_data in ref_centroids.items():
+            if ref_data['name'] not in known_names:
+                # Use negative IDs to distinguish reference people
+                ref_key = -ref_pid
+                person_centroids[ref_key] = ref_data
+                imported += 1
+        print(f"Imported from reference DB: {imported} people")
     print(f"Match threshold: {threshold}")
     print(f"Dry run: {dry_run}")
     print("-" * 60)
@@ -201,11 +220,23 @@ def auto_tag(db, threshold=0.55, dry_run=False):
 
         if best_pid is not None:
             pname = person_centroids[best_pid]['name']
-            print(f"  Cluster {cid:>4d} ({fcount:>3d} faces) -> MATCH: {pname} (sim={best_sim:.3f})")
+            is_ref = best_pid < 0  # Matched a reference DB person
+            label = "IMPORT" if is_ref else "MATCH"
+            print(f"  Cluster {cid:>4d} ({fcount:>3d} faces) -> {label}: {pname} (sim={best_sim:.3f})")
             if not dry_run:
-                tag_cluster_as_person(db, cid, best_pid)
-                # Update centroid after merging
-                person_centroids[best_pid]['centroid'] = compute_person_centroid_for_pid(db, best_pid)
+                if is_ref:
+                    # Create person in current DB from reference match
+                    new_pid = create_person_for_cluster(db, cid, pname)
+                    existing_names.add(pname)
+                    # Replace reference entry with real person_id
+                    del person_centroids[best_pid]
+                    person_centroids[new_pid] = {
+                        'name': pname,
+                        'centroid': compute_person_centroid_for_pid(db, new_pid),
+                    }
+                else:
+                    tag_cluster_as_person(db, cid, best_pid)
+                    person_centroids[best_pid]['centroid'] = compute_person_centroid_for_pid(db, best_pid)
             matched += 1
         else:
             rname = generate_random_name(existing_names)
@@ -265,6 +296,8 @@ def main():
                         help='Cosine similarity threshold for matching (default: 0.55)')
     parser.add_argument('--dry-run', action='store_true',
                         help='Show what would happen without making changes')
+    parser.add_argument('--reference-db', default=None,
+                        help='Path to another project DB to import known people from')
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -279,9 +312,12 @@ def main():
     print("Auto-Tag Clusters")
     print("=" * 40)
     print(f"Database: {args.db}")
+    if args.reference_db:
+        print(f"Reference DB: {args.reference_db}")
 
     db = FaceDatabase(args.db)
-    auto_tag(db, threshold=args.threshold, dry_run=args.dry_run)
+    auto_tag(db, threshold=args.threshold, dry_run=args.dry_run,
+             reference_db_path=args.reference_db)
     db.close()
 
 

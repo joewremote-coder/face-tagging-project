@@ -10,10 +10,12 @@ import io
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from flask import Flask, render_template, request, redirect, url_for, send_file, jsonify, Response
 from database import FaceDatabase
 
@@ -25,6 +27,12 @@ app = Flask(__name__)
 DB_PATH = 'faces.db'
 SAMPLES_PER_CLUSTER = 5
 EXPORT_DIR = 'exported_people'
+FACE_CROPS_DIR = 'face_crops'
+
+# Project management
+PROJECTS_DIR = 'projects'
+PROJECTS_JSON = os.path.join(PROJECTS_DIR, 'projects.json')
+ACTIVE_PROJECT_SLUG = None
 
 # Pipeline state
 pipeline_lock = threading.Lock()
@@ -42,6 +50,85 @@ pipeline_status = {
 def get_db():
     """Get a database connection."""
     return FaceDatabase(DB_PATH)
+
+
+def _slugify(name):
+    """Convert project name to filesystem-safe slug."""
+    slug = name.lower().strip().replace(' ', '_')
+    slug = ''.join(c for c in slug if c.isalnum() or c == '_')
+    return slug or 'project'
+
+
+def _load_projects():
+    """Read the projects registry."""
+    if not os.path.exists(PROJECTS_JSON):
+        return {'projects': [], 'last_active': None}
+    with open(PROJECTS_JSON, 'r') as f:
+        return json.load(f)
+
+
+def _save_projects(data):
+    """Write the projects registry."""
+    os.makedirs(PROJECTS_DIR, exist_ok=True)
+    with open(PROJECTS_JSON, 'w') as f:
+        json.dump(data, f, indent=2)
+
+
+def _switch_project(slug):
+    """Set all globals to point at a project's subdirectory."""
+    global DB_PATH, EXPORT_DIR, FACE_CROPS_DIR, ACTIVE_PROJECT_SLUG
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+    DB_PATH = os.path.join(project_dir, 'faces.db')
+    EXPORT_DIR = os.path.join(project_dir, 'exported_people')
+    FACE_CROPS_DIR = os.path.join(project_dir, 'face_crops')
+    ACTIVE_PROJECT_SLUG = slug
+
+    data = _load_projects()
+    data['last_active'] = slug
+    _save_projects(data)
+
+
+def _create_project(name, source_image_dir=''):
+    """Create a new project with its own subdirectory and DB."""
+    slug = _slugify(name)
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+
+    # Handle slug collision
+    base_slug = slug
+    counter = 2
+    while os.path.exists(project_dir):
+        slug = f"{base_slug}_{counter}"
+        project_dir = os.path.join(PROJECTS_DIR, slug)
+        counter += 1
+
+    os.makedirs(project_dir, exist_ok=True)
+    os.makedirs(os.path.join(project_dir, 'face_crops'), exist_ok=True)
+    os.makedirs(os.path.join(project_dir, 'exported_people'), exist_ok=True)
+
+    now = datetime.now().isoformat()
+    project_meta = {
+        'name': name,
+        'slug': slug,
+        'source_image_dir': source_image_dir,
+        'created': now,
+    }
+    with open(os.path.join(project_dir, 'project.json'), 'w') as f:
+        json.dump(project_meta, f, indent=2)
+
+    # Initialize the database (tables created automatically)
+    db = FaceDatabase(os.path.join(project_dir, 'faces.db'))
+    db.close()
+
+    # Add to registry
+    data = _load_projects()
+    data['projects'].append({
+        'slug': slug,
+        'name': name,
+        'created': now,
+        'source_image_dir': source_image_dir,
+    })
+    _save_projects(data)
+    return slug
 
 
 @app.route('/')
@@ -409,6 +496,64 @@ def export_all():
     return redirect(url_for('stats'))
 
 
+# --- Project Routes ---
+
+@app.route('/create_project', methods=['POST'])
+def create_project():
+    """Create a new project and switch to it."""
+    data = request.get_json()
+    name = data.get('name', '').strip()
+    source_dir = data.get('source_image_dir', '').strip()
+    if not name:
+        return jsonify({'error': 'Project name is required'}), 400
+    if source_dir and not os.path.isdir(source_dir):
+        return jsonify({'error': f'Directory not found: {source_dir}'}), 400
+    slug = _create_project(name, source_dir)
+    _switch_project(slug)
+    return jsonify({'status': 'created', 'slug': slug})
+
+
+@app.route('/switch_project', methods=['POST'])
+def switch_project():
+    """Switch the active project."""
+    global DB_PATH, EXPORT_DIR, FACE_CROPS_DIR, ACTIVE_PROJECT_SLUG
+    if pipeline_status['running']:
+        return jsonify({'error': 'Cannot switch projects while pipeline is running'}), 409
+    data = request.get_json()
+    slug = data.get('slug', '').strip()
+    if slug == '__default__':
+        # Switch back to root-level defaults
+        DB_PATH = 'faces.db'
+        EXPORT_DIR = 'exported_people'
+        FACE_CROPS_DIR = 'face_crops'
+        ACTIVE_PROJECT_SLUG = None
+        reg = _load_projects()
+        reg['last_active'] = None
+        _save_projects(reg)
+        return jsonify({'status': 'switched', 'slug': ''})
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+    if not os.path.isdir(project_dir):
+        return jsonify({'error': 'Project not found'}), 404
+    _switch_project(slug)
+    return jsonify({'status': 'switched', 'slug': slug})
+
+
+@app.route('/delete_project', methods=['POST'])
+def delete_project_route():
+    """Delete a project and all its data."""
+    data = request.get_json()
+    slug = data.get('slug', '').strip()
+    if slug == ACTIVE_PROJECT_SLUG:
+        return jsonify({'error': 'Cannot delete the active project'}), 400
+    project_dir = os.path.join(PROJECTS_DIR, slug)
+    if os.path.isdir(project_dir):
+        shutil.rmtree(project_dir)
+    reg = _load_projects()
+    reg['projects'] = [p for p in reg['projects'] if p['slug'] != slug]
+    _save_projects(reg)
+    return jsonify({'status': 'deleted'})
+
+
 # --- Dashboard and Pipeline Routes ---
 
 @app.route('/dashboard')
@@ -417,8 +562,20 @@ def dashboard():
     db = get_db()
     s = db.get_processing_stats()
     db.close()
+
+    projects_data = _load_projects()
+    source_dir = ''
+    if ACTIVE_PROJECT_SLUG:
+        pj_path = os.path.join(PROJECTS_DIR, ACTIVE_PROJECT_SLUG, 'project.json')
+        if os.path.exists(pj_path):
+            with open(pj_path) as f:
+                pj = json.load(f)
+            source_dir = pj.get('source_image_dir', '')
+
     return render_template('dashboard.html', stats=s,
-                           last_image_dir=pipeline_status.get('last_image_dir', ''))
+                           last_image_dir=source_dir or pipeline_status.get('last_image_dir', ''),
+                           projects=projects_data.get('projects', []),
+                           active_project=ACTIVE_PROJECT_SLUG)
 
 
 @app.route('/run_pipeline', methods=['POST'])
@@ -448,6 +605,8 @@ def run_pipeline():
         'match_threshold': data.get('match_threshold', 0.55),
         'batch_size': data.get('batch_size', 100),
         'no_filter': data.get('no_filter', False),
+        'force_rescan': data.get('force_rescan', False),
+        'reference_project': data.get('reference_project', ''),
     }
 
     thread = threading.Thread(
@@ -553,6 +712,7 @@ def _run_pipeline_thread(image_dir, recursive, settings=None):
         process_cmd = [
             sys.executable, 'process_images.py',
             '--input', image_dir, '--db', DB_PATH,
+            '--face-crops-dir', FACE_CROPS_DIR,
             '--batch-size', str(settings.get('batch_size', 100)),
             '--y-min', str(settings.get('y_min', 700)),
             '--y-max', str(settings.get('y_max', 1050)),
@@ -563,6 +723,8 @@ def _run_pipeline_thread(image_dir, recursive, settings=None):
             process_cmd.append('--recursive')
         if settings.get('no_filter'):
             process_cmd.append('--no-filter')
+        if settings.get('force_rescan'):
+            process_cmd.append('--force')
         _run_step_subprocess(process_cmd, log, progress_range=(0, 60))
 
         # Step 2: Cluster faces
@@ -581,11 +743,17 @@ def _run_pipeline_thread(image_dir, recursive, settings=None):
         pipeline_status['step'] = 'Auto-Tagging'
         pipeline_status['progress'] = 85
         log('Starting auto-tagging...')
-        _run_step_subprocess(
-            [sys.executable, 'auto_tag.py', '--db', DB_PATH,
-             '--threshold', str(settings.get('match_threshold', 0.55))],
-            log, progress_range=(85, 100)
-        )
+        auto_tag_cmd = [
+            sys.executable, 'auto_tag.py', '--db', DB_PATH,
+            '--threshold', str(settings.get('match_threshold', 0.55)),
+        ]
+        ref_slug = settings.get('reference_project', '')
+        if ref_slug:
+            ref_db = os.path.join(PROJECTS_DIR, ref_slug, 'faces.db')
+            if os.path.exists(ref_db):
+                auto_tag_cmd.extend(['--reference-db', ref_db])
+                log(f'Importing known people from project: {ref_slug}')
+        _run_step_subprocess(auto_tag_cmd, log, progress_range=(85, 100))
 
         pipeline_status['step'] = 'Complete'
         pipeline_status['progress'] = 100
@@ -650,7 +818,7 @@ def _run_step_subprocess(cmd, log_fn, progress_range=(0, 100)):
 
 
 def main():
-    global DB_PATH, SAMPLES_PER_CLUSTER, EXPORT_DIR
+    global DB_PATH, SAMPLES_PER_CLUSTER, EXPORT_DIR, FACE_CROPS_DIR
 
     parser = argparse.ArgumentParser(
         description='Face Tagging Web UI'
@@ -667,9 +835,20 @@ def main():
                         help='Export directory for person folders (default: exported_people/)')
     args = parser.parse_args()
 
+    # Set defaults from CLI args
     DB_PATH = args.db
     SAMPLES_PER_CLUSTER = args.samples_per_cluster
     EXPORT_DIR = args.export_dir
+
+    # Auto-restore last active project (overrides CLI defaults)
+    os.makedirs(PROJECTS_DIR, exist_ok=True)
+    data = _load_projects()
+    if data.get('last_active'):
+        slug = data['last_active']
+        project_dir = os.path.join(PROJECTS_DIR, slug)
+        if os.path.isdir(project_dir):
+            _switch_project(slug)
+            print(f"Active project: {slug}")
 
     logging.basicConfig(
         level=logging.INFO,
