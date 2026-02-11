@@ -612,6 +612,118 @@ def delete_project_route():
     return jsonify({'status': 'deleted'})
 
 
+# --- Master DB Rebuild ---
+
+MASTER_PROJECT_SLUG = 'kt_master'
+
+rebuild_status = {
+    'running': False,
+    'message': '',
+    'error': False,
+}
+
+
+@app.route('/rebuild_master', methods=['POST'])
+def rebuild_master():
+    """Rebuild the master reference DB by merging all project DBs."""
+    if rebuild_status['running']:
+        return jsonify({'error': 'Rebuild already in progress'}), 409
+    if pipeline_status['running']:
+        return jsonify({'error': 'Cannot rebuild while pipeline is running'}), 409
+
+    thread = threading.Thread(target=_rebuild_master_thread, daemon=True)
+    thread.start()
+    return jsonify({'status': 'started'})
+
+
+@app.route('/rebuild_master_status')
+def rebuild_master_status():
+    """Check rebuild status."""
+    return jsonify(rebuild_status)
+
+
+def _rebuild_master_thread():
+    """Background thread to rebuild master DB."""
+    rebuild_status['running'] = True
+    rebuild_status['message'] = 'Starting rebuild...'
+    rebuild_status['error'] = False
+
+    try:
+        master_dir = os.path.join(PROJECTS_DIR, MASTER_PROJECT_SLUG)
+        master_db = os.path.join(master_dir, 'faces.db')
+        master_crops = os.path.join(master_dir, 'face_crops')
+
+        # Ensure master project directory exists
+        os.makedirs(master_dir, exist_ok=True)
+        os.makedirs(master_crops, exist_ok=True)
+
+        # Gather all project DBs except the master itself
+        data = _load_projects()
+        sources = []
+        for p in data['projects']:
+            if p['slug'] == MASTER_PROJECT_SLUG:
+                continue
+            db_path = os.path.join(PROJECTS_DIR, p['slug'], 'faces.db')
+            if os.path.isfile(db_path):
+                # Check it has people
+                try:
+                    db = FaceDatabase(db_path)
+                    stats = db.get_processing_stats()
+                    db.close()
+                    if stats.get('total_people', 0) > 0:
+                        sources.append(db_path)
+                except Exception:
+                    pass
+
+        if not sources:
+            rebuild_status['message'] = 'No source databases with people found.'
+            rebuild_status['error'] = True
+            rebuild_status['running'] = False
+            return
+
+        rebuild_status['message'] = f'Merging {len(sources)} databases...'
+
+        cmd = [
+            sys.executable, 'merge_reference_dbs.py',
+            '--sources'] + sources + [
+            '--output', master_db,
+            '--face-crops-dir', master_crops,
+            '--overwrite',
+            '--filter-generics',
+        ]
+
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
+        )
+        output_lines = []
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line:
+                output_lines.append(line)
+                rebuild_status['message'] = line
+
+        proc.wait()
+        if proc.returncode != 0:
+            rebuild_status['error'] = True
+            rebuild_status['message'] = f'Merge failed (exit code {proc.returncode})'
+        else:
+            # Get final stats
+            db = FaceDatabase(master_db)
+            stats = db.get_processing_stats()
+            db.close()
+            rebuild_status['message'] = (
+                f'Master rebuilt: {stats["total_people"]} people, '
+                f'{stats["total_faces"]} faces from {len(sources)} sources'
+            )
+
+    except Exception as e:
+        rebuild_status['error'] = True
+        rebuild_status['message'] = f'Error: {str(e)}'
+        logger.exception("Master rebuild failed")
+    finally:
+        rebuild_status['running'] = False
+
+
 # --- Dashboard and Pipeline Routes ---
 
 @app.route('/dashboard')

@@ -249,6 +249,18 @@
         </div>
     </div>
 
+    <!-- Master DB -->
+    <div class="panel">
+        <h2>Master Reference DB</h2>
+        <p style="font-size: 13px; color: #666; margin: 0 0 10px 0;">
+            Merge all project databases into kt_master. Generic/placeholder names are filtered automatically.
+        </p>
+        <div style="display: flex; gap: 10px; align-items: center;">
+            <button class="btn btn-primary" id="rebuild-btn" onclick="rebuildMaster()">Rebuild Master DB</button>
+            <span id="rebuild-status" style="font-size: 13px; color: #666;"></span>
+        </div>
+    </div>
+
     <!-- Quick Links -->
     <div class="panel">
         <h2>Quick Links</h2>
@@ -431,6 +443,43 @@
             }).then(r => r.json()).then(data => {
                 if (data.error) { alert(data.error); return; }
                 window.location.reload();
+            });
+        }
+
+        function rebuildMaster() {
+            if (!confirm('Rebuild the master reference DB from all projects?')) return;
+            document.getElementById('rebuild-btn').disabled = true;
+            document.getElementById('rebuild-status').textContent = 'Starting...';
+            document.getElementById('rebuild-status').style.color = '#FF9800';
+
+            fetch('/rebuild_master', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'}
+            }).then(r => r.json()).then(data => {
+                if (data.error) {
+                    document.getElementById('rebuild-status').textContent = data.error;
+                    document.getElementById('rebuild-status').style.color = '#e53935';
+                    document.getElementById('rebuild-btn').disabled = false;
+                    return;
+                }
+                // Poll for status
+                pollRebuild();
+            });
+        }
+
+        function pollRebuild() {
+            fetch('/rebuild_master_status').then(r => r.json()).then(data => {
+                document.getElementById('rebuild-status').textContent = data.message;
+                if (data.error) {
+                    document.getElementById('rebuild-status').style.color = '#e53935';
+                    document.getElementById('rebuild-btn').disabled = false;
+                } else if (!data.running) {
+                    document.getElementById('rebuild-status').style.color = '#4CAF50';
+                    document.getElementById('rebuild-btn').disabled = false;
+                } else {
+                    document.getElementById('rebuild-status').style.color = '#FF9800';
+                    setTimeout(pollRebuild, 1000);
+                }
             });
         }
 
